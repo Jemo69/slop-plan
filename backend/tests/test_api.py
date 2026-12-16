@@ -1186,3 +1186,204 @@ async def test_search_route_does_not_shadow_get_plan():
         assert one.json()["title"] == "Still works"
         # ...and it still carries the body the search endpoint withholds.
         assert one.json()["html_content"] == "<p>x</p>"
+
+
+@pytest.mark.asyncio
+async def test_session_cookie_opens_private_plan_from_url():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as owner_client:
+        headers = await _register_and_get_headers(owner_client, "cookie-owner@example.com")
+        # Plain register/login stays pure JSON API; /api/auth/session mints the browser cookie.
+        assert not owner_client.cookies.get("plan_session")
+        session_res = await owner_client.post("/api/auth/session", headers=headers)
+        assert session_res.status_code == 200
+        assert owner_client.cookies.get("plan_session") == headers["Authorization"].replace("Bearer ", "")
+
+        rp = await owner_client.post("/api/projects", json={"name": "Private"}, headers=headers)
+        pid = rp.json()["id"]
+        plan = await _make_plan(
+            owner_client,
+            headers,
+            pid,
+            "Secret Plan",
+            html="<html><head></head><body><p>private body</p></body></html>",
+            is_public=False,
+        )
+
+        # Logged-in device opens private plan URL directly via session cookie (no ?token=).
+        r_plan = await owner_client.get(f"/plan/{plan['slug']}")
+        assert r_plan.status_code == 200
+        assert "private body" in r_plan.text
+        assert "Dashboard" in r_plan.text
+
+        # The canonical plan['url'] (/p/<slug>) also opens for the logged-in owner.
+        r_p = await owner_client.get(plan["url"])
+        assert r_p.status_code == 200
+        assert "private body" in r_p.text
+        assert "Dashboard" in r_p.text
+
+    # An unauthenticated client without cookie or token cannot open either URL.
+    async with AsyncClient(transport=transport, base_url="http://test") as anon_client:
+        assert (await anon_client.get(f"/plan/{plan['slug']}")).status_code == 401
+        assert (await anon_client.get(plan["url"])).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_private_plan_isolated_from_other_users():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as owner_client:
+        h_owner = await _register_and_get_headers(owner_client, "priv-a@example.com")
+        rp = await owner_client.post("/api/projects", json={"name": "A"}, headers=h_owner)
+        plan = await _make_plan(
+            owner_client,
+            h_owner,
+            rp.json()["id"],
+            "Owner Only",
+            html="<p>top secret</p>",
+            is_public=False,
+        )
+
+    async with AsyncClient(transport=transport, base_url="http://test") as other_client:
+        h_other = await _register_and_get_headers(other_client, "priv-b@example.com")
+        await other_client.post("/api/auth/session", headers=h_other)
+        other_key = h_other["Authorization"].replace("Bearer ", "")
+
+        # Cookie auth for another user must not open someone else's private plan.
+        assert (await other_client.get(f"/plan/{plan['slug']}")).status_code == 404
+        assert (await other_client.get(plan["url"])).status_code == 404
+        # Query token auth for another user must not open it either.
+        assert (await other_client.get(f"/plan/{plan['slug']}?token={other_key}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_logout_clears_session_cookie_and_blocks_private_plan():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        h = await _register_and_get_headers(client, "logout-cookie@example.com")
+        await client.post("/api/auth/session", headers=h)
+        rp = await client.post("/api/projects", json={"name": "P"}, headers=h)
+        plan = await _make_plan(client, h, rp.json()["id"], "Ephemeral", is_public=False)
+
+        assert (await client.get(f"/plan/{plan['slug']}")).status_code == 200
+
+        logout_res = await client.post("/api/auth/logout")
+        assert logout_res.status_code == 200
+        assert not client.cookies.get("plan_session")
+
+        assert (await client.get(f"/plan/{plan['slug']}")).status_code == 401
+        assert (await client.get(plan["url"])).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_session_endpoint_mints_cookie_from_bearer_key():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as creator:
+        h = await _register_and_get_headers(creator, "mint@example.com")
+        rp = await creator.post("/api/projects", json={"name": "P"}, headers=h)
+        plan = await _make_plan(creator, h, rp.json()["id"], "Stored Key Plan", is_public=False)
+
+    # Fresh client (simulates a browser that only has localStorage api_key, no cookie yet).
+    async with AsyncClient(transport=transport, base_url="http://test") as fresh:
+        assert (await fresh.post("/api/auth/session")).status_code == 401
+        assert (
+            await fresh.post("/api/auth/session", headers={"Authorization": "Bearer plan_bogus"})
+        ).status_code == 401
+
+        minted = await fresh.post("/api/auth/session", headers=h)
+        assert minted.status_code == 200
+        assert minted.json()["authenticated"] is True
+        assert fresh.cookies.get("plan_session") == h["Authorization"].replace("Bearer ", "")
+
+        assert (await fresh.get(f"/plan/{plan['slug']}")).status_code == 200
+        assert (await fresh.get(plan["url"])).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_explicit_invalid_query_token_does_not_fall_back_to_cookie():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        h = await _register_and_get_headers(client, "explicit-tok@example.com")
+        await client.post("/api/auth/session", headers=h)
+        rp = await client.post("/api/projects", json={"name": "P"}, headers=h)
+        priv = await _make_plan(client, h, rp.json()["id"], "Private One", is_public=False)
+        pub = await _make_plan(client, h, rp.json()["id"], "Public One", is_public=True)
+
+        assert (await client.get(f"/plan/{priv['slug']}?token=bogus")).status_code == 401
+        assert (await client.get(f"/p/{priv['slug']}?token=bogus")).status_code == 404
+
+        # Public plan with valid cookie (no ?token=) shows the signed-in Dashboard nav bar.
+        r_pub = await client.get(f"/p/{pub['slug']}")
+        assert r_pub.status_code == 200
+        assert "Dashboard" in r_pub.text
+
+
+@pytest.mark.asyncio
+async def test_browser_html_bridge_and_stale_cookie_cleanup():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as owner:
+        h = await _register_and_get_headers(owner, "bridge@example.com")
+        rp = await owner.post("/api/projects", json={"name": "P"}, headers=h)
+        priv = await _make_plan(owner, h, rp.json()["id"], "Bridge Plan", is_public=False)
+
+    html_headers = {"Accept": "text/html,application/xhtml+xml"}
+    async with AsyncClient(transport=transport, base_url="http://test") as browser:
+        r_plan = await browser.get(f"/plan/{priv['slug']}", headers=html_headers)
+        assert r_plan.status_code == 401
+        assert "/api/auth/session" in r_plan.text
+        assert "plan_api_key" in r_plan.text
+        assert "/api/auth/login" in r_plan.text
+
+        # Unauthenticated /p/<private> and /p/<missing> must return identical 404 HTML.
+        r_p_priv = await browser.get(priv["url"], headers=html_headers)
+        r_p_miss = await browser.get("/p/does-not-exist-anywhere", headers=html_headers)
+        assert r_p_priv.status_code == 404
+        assert r_p_miss.status_code == 404
+        assert r_p_priv.text == r_p_miss.text
+        assert "/api/auth/session" in r_p_priv.text
+
+        # Stale session cookie is cleared on browser 401 response.
+        browser.cookies.set("plan_session", "plan_stale_invalid")
+        r_stale = await browser.get(f"/plan/{priv['slug']}", headers=html_headers)
+        assert r_stale.status_code == 401
+        set_cookie_header = r_stale.headers.get("set-cookie", "")
+        assert "plan_session=" in set_cookie_header
+
+    async with AsyncClient(transport=transport, base_url="http://test") as logged_in_browser:
+        h_other = await _register_and_get_headers(logged_in_browser, "bridge-404@example.com")
+        await logged_in_browser.post("/api/auth/session", headers=h_other)
+        r_missing = await logged_in_browser.get("/plan/no-such-plan", headers=html_headers)
+        assert r_missing.status_code == 404
+        assert "Back to dashboard" in r_missing.text
+        assert "plan-login-form" not in r_missing.text
+
+
+@pytest.mark.asyncio
+async def test_dashboard_syncs_session_and_uses_clean_plan_urls():
+    from httpx import AsyncClient, ASGITransport
+    from main import app
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        r = await client.get("/dashboard")
+        assert r.status_code == 200
+        assert "/api/auth/session" in r.text
+        assert "/api/auth/logout" in r.text
+        assert "?token=" not in r.text

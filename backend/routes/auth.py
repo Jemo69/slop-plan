@@ -1,10 +1,44 @@
 import secrets
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from db import User
 from services import hash_password, verify_password
 
 router = APIRouter()
+
+SESSION_COOKIE_NAME = "plan_session"
+SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
+
+def _is_https(request: Request) -> bool:
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    if forwarded_proto:
+        return forwarded_proto.split(",")[0].strip().lower() == "https"
+    return request.url.scheme == "https"
+
+
+def set_session_cookie(response: Response, request: Request, api_key: str) -> None:
+    """Persist the user's session cookie so private plan URLs open directly."""
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=api_key,
+        max_age=SESSION_COOKIE_MAX_AGE,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+    )
+
+
+def clear_session_cookie(response: Response, request: Request) -> None:
+    """Clear the session cookie on logout or invalidation."""
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+    )
 
 
 class RegisterRequest(BaseModel):
@@ -43,6 +77,12 @@ async def get_current_user(authorization: str = Header(None)) -> User:
     return user
 
 
+class SessionResponse(BaseModel):
+    authenticated: bool
+    email: str
+    user_id: str
+
+
 @router.post("/register", response_model=AuthResponse, status_code=201)
 async def register(request: RegisterRequest):
     existing = await User.filter(email=request.email).first()
@@ -79,3 +119,25 @@ async def login(request: LoginRequest):
         user_id=str(user.id),
         has_password=True,
     )
+
+
+@router.post("/session", response_model=SessionResponse)
+async def create_session(
+    http_request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+):
+    """Mint or refresh the HttpOnly session cookie from a Bearer API key."""
+    set_session_cookie(response, http_request, user.api_key)
+    return SessionResponse(
+        authenticated=True,
+        email=user.email,
+        user_id=str(user.id),
+    )
+
+
+@router.post("/logout")
+async def logout(http_request: Request, response: Response):
+    """Clear the browser session cookie."""
+    clear_session_cookie(response, http_request)
+    return {"status": "ok"}

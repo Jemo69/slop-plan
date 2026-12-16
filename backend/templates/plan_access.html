@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+
+{% block title %}
+  {% if mode == "auth_required" %}Sign in to open plan | Slop Plans{% else %}Plan not found | Slop Plans{% endif %}
+{% endblock %}
+
+{% block body %}
+<style>
+  [hidden] { display: none !important; }
+  .access-page { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
+  .access-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px clamp(20px, 5vw, 48px);
+    border-bottom: 2px solid var(--line);
+    background: var(--surface);
+  }
+  .brand-lockup { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; }
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 2px solid var(--line);
+    border-radius: 7px;
+    background: var(--ink);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 900;
+  }
+  .brand-name { font-size: 13px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+  .bar-actions { display: flex; align-items: center; gap: 12px; }
+  .bar-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 2px solid var(--line);
+    border-radius: 7px;
+    background: var(--surface);
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: .07em;
+    text-decoration: none;
+    text-transform: uppercase;
+  }
+  .bar-link:hover { background: var(--panel); }
+
+  .session-checking,
+  .access-shell {
+    display: grid;
+    place-items: center;
+    padding: clamp(24px, 5vw, 56px) 20px;
+  }
+  .checking-card,
+  .access-card {
+    width: min(100%, 460px);
+    padding: clamp(24px, 4vw, 36px);
+    border: 2px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: 6px 6px 0 var(--accent);
+  }
+  .checking-card p { margin: 12px 0 0; color: var(--muted); }
+  .access-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+  }
+  .access-kicker i {
+    display: block;
+    width: 8px;
+    height: 8px;
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .access-card h1 {
+    margin: 12px 0 10px;
+    font-size: clamp(28px, 4vw, 34px);
+    line-height: 1.05;
+    letter-spacing: -.03em;
+  }
+  .access-copy { margin: 0 0 22px; color: var(--muted); }
+  .access-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .access-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 2px solid var(--line);
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: .07em;
+    text-decoration: none;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  .access-btn-primary { background: var(--ink); color: var(--surface); }
+  .access-btn-primary:hover { background: #262626; }
+  .access-btn-secondary { background: var(--surface); color: var(--ink); }
+  .access-btn-secondary:hover { background: var(--panel); }
+
+  .login-panel { margin-top: 22px; padding-top: 20px; border-top: 2px solid var(--panel); }
+  .login-panel.standalone { margin-top: 0; padding-top: 0; border-top: 0; }
+  .auth-form { display: grid; gap: 14px; }
+  .field { display: grid; gap: 6px; }
+  .field label { font-size: 11px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+  .field input {
+    width: 100%;
+    min-height: 46px;
+    padding: 0 12px;
+    border: 2px solid var(--line);
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .auth-error { min-height: 18px; margin: 0; color: var(--danger); font-size: 13px; font-weight: 700; }
+  .login-footer { margin-top: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .login-footer a { font-size: 12px; font-weight: 700; color: var(--muted); text-underline-offset: 3px; }
+</style>
+
+<div class="access-page">
+  <header class="access-bar">
+    <a class="brand-lockup" href="/" aria-label="Slop Plans home">
+      <span class="brand-mark" aria-hidden="true">SP</span>
+      <span class="brand-name">Slop Plans</span>
+    </a>
+    <div class="bar-actions">
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false" aria-label="Switch to dark mode">
+        <span id="theme-toggle-icon" class="theme-toggle-icon" aria-hidden="true">D</span>
+        <span id="theme-toggle-label">Dark mode</span>
+      </button>
+      <a class="bar-link" href="/dashboard">Dashboard</a>
+    </div>
+  </header>
+
+  {% if not is_authenticated %}
+  <div id="session-checking" class="session-checking" role="status" aria-live="polite" hidden>
+    <div class="checking-card">
+      <span class="encase-label">Checking session</span>
+      <p>Opening private plan...</p>
+    </div>
+  </div>
+  {% endif %}
+
+  <main id="access-shell" class="access-shell" {% if not is_authenticated %}hidden{% endif %}>
+    <section class="access-card" aria-labelledby="access-heading">
+      {% if mode == "auth_required" %}
+        <span class="access-kicker encase-label"><i aria-hidden="true"></i> Private plan</span>
+        <h1 id="access-heading">Sign in to open</h1>
+        <p class="access-copy">Signed-in devices open private plan links directly. Sign in once here to view this plan.</p>
+      {% elif mode == "public_or_private_not_found" %}
+        <span class="access-kicker encase-label"><i aria-hidden="true"></i> Plan unavailable</span>
+        <h1 id="access-heading">Plan not found</h1>
+        <p class="access-copy">This link may have moved, or it belongs to a private workspace.</p>
+        <div class="access-actions">
+          <a class="access-btn access-btn-primary" href="/dashboard">Back to dashboard</a>
+          <button id="show-login-button" class="access-btn access-btn-secondary" type="button" aria-expanded="false" aria-controls="login-panel">Sign in to open private plan</button>
+        </div>
+      {% else %}
+        <span class="access-kicker encase-label"><i aria-hidden="true"></i> Plan unavailable</span>
+        <h1 id="access-heading">Plan not found</h1>
+        <p class="access-copy">This plan does not exist, is archived, or belongs to another workspace.</p>
+        <div class="access-actions">
+          <a class="access-btn access-btn-primary" href="/dashboard">Back to dashboard</a>
+        </div>
+      {% endif %}
+
+      {% if not is_authenticated %}
+      <div id="login-panel" class="login-panel {% if mode == 'auth_required' %}standalone{% endif %}" {% if mode != "auth_required" %}hidden{% endif %}>
+        <form id="plan-login-form" class="auth-form">
+          <div class="field">
+            <label for="email-input">Email address</label>
+            <input id="email-input" type="email" autocomplete="email" placeholder="you@example.com" required>
+          </div>
+          <div class="field">
+            <label for="password-input">Password</label>
+            <input id="password-input" type="password" autocomplete="current-password" placeholder="Your password" required>
+          </div>
+          <p id="login-error" class="auth-error" role="alert"></p>
+          <button id="login-submit" class="access-btn access-btn-primary" type="submit">Sign in and open</button>
+        </form>
+        {% if mode == "auth_required" %}
+        <div class="login-footer">
+          <a href="/dashboard">Need a new account? Open dashboard</a>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+  </main>
+</div>
+
+<script>
+  (() => {
+    const MODE = {{ mode | tojson }};
+    const root = document.documentElement;
+    const toggle = document.getElementById('theme-toggle');
+    const icon = document.getElementById('theme-toggle-icon');
+    const label = document.getElementById('theme-toggle-label');
+    const syncThemeToggle = () => {
+      const isDark = root.dataset.theme === 'dark';
+      toggle.setAttribute('aria-pressed', String(isDark));
+      toggle.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+      icon.textContent = isDark ? 'L' : 'D';
+      label.textContent = isDark ? 'Light mode' : 'Dark mode';
+      document.querySelector('meta[name="theme-color"]').content = isDark ? '#11110f' : '#f4f4f1';
+    };
+    toggle.addEventListener('click', () => {
+      const nextTheme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = nextTheme;
+      localStorage.setItem('slop_plans_theme', nextTheme);
+      syncThemeToggle();
+    });
+    syncThemeToggle();
+
+    {% if not is_authenticated %}
+    const accessShell = document.getElementById('access-shell');
+    const checkingBox = document.getElementById('session-checking');
+    const emailInput = document.getElementById('email-input');
+    const savedEmail = localStorage.getItem('plan_email');
+    if (emailInput && savedEmail && !emailInput.value) {
+      emailInput.value = savedEmail;
+    }
+
+    const syncKey = 'slop_session_sync:' + window.location.pathname;
+    const explicitKey = 'slop_explicit_login:' + window.location.pathname;
+    const storedKey = localStorage.getItem('plan_api_key');
+    const lastSync = Number(sessionStorage.getItem(syncKey) || '0');
+    const recentlyTried = lastSync > 0 && (Date.now() - lastSync) < 4000;
+    const explicitLogin = sessionStorage.getItem(explicitKey) === '1';
+
+    const revealFallback = () => {
+      checkingBox.hidden = true;
+      accessShell.hidden = false;
+    };
+
+    if (storedKey && !recentlyTried) {
+      checkingBox.hidden = false;
+      fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + storedKey },
+      })
+        .then((response) => {
+          if (response.ok) {
+            sessionStorage.setItem(syncKey, String(Date.now()));
+            window.location.reload();
+            return;
+          }
+          if (response.status === 401) {
+            localStorage.removeItem('plan_api_key');
+            localStorage.removeItem('plan_email');
+          }
+          revealFallback();
+        })
+        .catch(revealFallback);
+    } else if (storedKey && recentlyTried) {
+      sessionStorage.removeItem(syncKey);
+      sessionStorage.removeItem(explicitKey);
+      if (MODE === 'auth_required' || explicitLogin) {
+        window.location.replace(window.location.pathname + '?token=' + encodeURIComponent(storedKey) + window.location.hash);
+        return;
+      }
+      revealFallback();
+    } else {
+      sessionStorage.removeItem(explicitKey);
+      revealFallback();
+    }
+
+    const showLoginBtn = document.getElementById('show-login-button');
+    const loginPanel = document.getElementById('login-panel');
+    if (showLoginBtn && loginPanel) {
+      showLoginBtn.addEventListener('click', () => {
+        const opening = loginPanel.hidden;
+        loginPanel.hidden = !opening;
+        showLoginBtn.setAttribute('aria-expanded', String(opening));
+        if (opening && emailInput) {
+          emailInput.focus();
+        }
+      });
+    }
+
+    const form = document.getElementById('plan-login-form');
+    if (form) {
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const email = emailInput.value.trim();
+        const password = document.getElementById('password-input').value;
+        const errorBox = document.getElementById('login-error');
+        const submit = document.getElementById('login-submit');
+        errorBox.textContent = '';
+        if (!email || !password) return;
+
+        submit.disabled = true;
+        submit.textContent = 'Signing in...';
+        try {
+          const response = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data.detail || 'Unable to sign in');
+          }
+          await fetch('/api/auth/session', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + data.api_key },
+          });
+          localStorage.setItem('plan_api_key', data.api_key);
+          localStorage.setItem('plan_email', email);
+          sessionStorage.removeItem(syncKey);
+          sessionStorage.setItem(explicitKey, '1');
+          window.location.reload();
+        } catch (error) {
+          errorBox.textContent = error.message || 'Unable to sign in';
+        } finally {
+          submit.disabled = false;
+          submit.textContent = 'Sign in and open';
+        }
+      });
+    }
+    {% endif %}
+  })();
+</script>
+{% endblock %}
