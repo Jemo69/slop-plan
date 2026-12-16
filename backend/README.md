@@ -42,6 +42,8 @@ export TURSO_AUTH_TOKEN="your-auth-token"
 ### Auth
 - `POST /api/auth/register` - Register new user
 - `POST /api/auth/login` - Login to existing account
+- `POST /api/auth/session` - Set an `HttpOnly` browser session cookie (`plan_session`) from a Bearer API key
+- `POST /api/auth/logout` - Clear the `plan_session` cookie
 
 ### Projects
 - `GET /api/projects` - List user's projects
@@ -93,8 +95,9 @@ To apply the change through the migration files instead:
 tortoise migrate
 ```
 
-### Public Plans
-- `GET /p/{slug}` - Serve public plan HTML
+### Plan Pages
+- `GET /p/{slug}` - Serve public plan HTML, or private plan HTML when the signed-in owner visits with a valid session cookie or `?token=`
+- `GET /plan/{slug}` - Serve private plan HTML for the signed-in owner (session cookie, `localStorage` bridge + inline sign-in in browsers, or `?token=`)
 
 ### Dashboard UI
 - `GET /dashboard` - Plan dashboard (auth required)

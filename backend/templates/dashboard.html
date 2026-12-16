@@ -592,7 +592,8 @@
         const [plansResponse, projectsResponse, archivedResponse] = await Promise.all([
           fetch(API + '/api/plans', { headers: headers() }),
           fetch(API + '/api/projects', { headers: headers() }),
-          fetch(API + '/api/projects?archived=true', { headers: headers() })
+          fetch(API + '/api/projects?archived=true', { headers: headers() }),
+          fetch(API + '/api/auth/session', { method: 'POST', headers: { Authorization: 'Bearer ' + apiKey } }).catch(() => null)
         ]);
         if (plansResponse.status === 401 || projectsResponse.status === 401 || archivedResponse.status === 401) {
           doLogout(true);
@@ -638,11 +639,8 @@
 
     async function previewPlan(button) {
       const slug = button.dataset.slug;
-      if (button.dataset.public === 'true') {
-        window.open(API + '/p/' + encodeURIComponent(slug) + '?token=' + encodeURIComponent(apiKey), '_blank', 'noopener,noreferrer');
-      } else {
-        window.open(API + '/plan/' + encodeURIComponent(slug) + '?token=' + encodeURIComponent(apiKey), '_blank', 'noopener,noreferrer');
-      }
+      const path = button.dataset.public === 'true' ? '/p/' : '/plan/';
+      window.open(API + path + encodeURIComponent(slug), '_blank', 'noopener,noreferrer');
     }
 
     function closePreview() {
@@ -959,7 +957,7 @@
       }
     }
 
-    function doLogout(showLogin = true) {
+    async function doLogout(showLogin = true) {
       localStorage.removeItem('plan_api_key');
       localStorage.removeItem('plan_email');
       apiKey = null;
@@ -967,6 +965,11 @@
       allPlans = [];
       allProjects = [];
       if (showLogin) setView('login');
+      try {
+        await fetch(API + '/api/auth/logout', { method: 'POST', keepalive: true });
+      } catch (error) {
+        // Local credentials are already cleared.
+      }
     }
 
     const themeToggle = $('theme-toggle');
